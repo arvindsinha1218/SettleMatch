@@ -1,0 +1,167 @@
+// SettleMatch — payment reconciliation for businesses on multiple gateways and bank accounts.
+// SQLite for local dev. For production (Neon Postgres) change provider to "postgresql".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id                 String    @id @default(cuid())
+  name               String
+  // Reconciliation settings
+  amountTolerance    Float     @default(1)  // ₹ difference still treated as a match
+  settlementDays     Int       @default(3)  // gateway payment unsettled after T+N days → missing settlement
+  dateWindowDays     Int       @default(3)  // how far a bank credit may lag the expected settlement date
+  duplicateWindowMin Int       @default(15) // same customer + amount within N minutes → possible duplicate
+  // Subscription
+  plan               String    @default("growth") // starter | growth | enterprise
+  subscriptionStatus String    @default("trialing") // trialing | active | cancelled
+  currentPeriodEnd   DateTime?
+  // Self-serve demo
+  isDemo             Boolean   @default(false)
+  demoClaimedAt      DateTime?
+  createdAt          DateTime  @default(now())
+
+  users        User[]
+  accounts     Account[]
+  imports      Import[]
+  transactions Transaction[]
+  matches      Match[]
+  exceptions   Exception[]
+  runs         Run[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  orgId        String
+  org          Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name         String
+  email        String       @unique
+  passwordHash String
+  role         String       @default("ADMIN") // ADMIN | STAFF
+  createdAt    DateTime     @default(now())
+}
+
+/// A bank account or a payment-gateway merchant account.
+model Account {
+  id           String        @id @default(cuid())
+  orgId        String
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  kind         String // bank | gateway
+  name         String // "HDFC Current 4521", "Razorpay – Main"
+  provider     String // hdfc | icici | sbi | axis | kotak | razorpay | cashfree | payu | stripe | paytm | phonepe | other
+  identifier   String? // last digits of the account / merchant id
+  // Gateway accounts settle into this bank account
+  settlesToId  String?
+  settlesTo    Account?      @relation("Settlement", fields: [settlesToId], references: [id], onDelete: SetNull)
+  gateways     Account[]     @relation("Settlement")
+  createdAt    DateTime      @default(now())
+  imports      Import[]
+  transactions Transaction[]
+}
+
+model Import {
+  id           String        @id @default(cuid())
+  orgId        String
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  accountId    String
+  account      Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  fileName     String
+  format       String // detected preset id
+  rowCount     Int           @default(0)
+  inserted     Int           @default(0)
+  skipped      Int           @default(0) // rows already imported earlier (same fingerprint)
+  periodFrom   DateTime?
+  periodTo     DateTime?
+  createdAt    DateTime      @default(now())
+  transactions Transaction[]
+}
+
+model Transaction {
+  id           String       @id @default(cuid())
+  orgId        String
+  org          Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  accountId    String
+  account      Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  importId     String?
+  import       Import?      @relation(fields: [importId], references: [id], onDelete: Cascade)
+  source       String // bank | gateway
+  date         DateTime
+  direction    String // credit | debit
+  amount       Float // gross, always positive
+  fee          Float        @default(0) // gateway fee + GST
+  net          Float // amount the business actually receives / pays (positive)
+  kind         String // payment | refund | chargeback | settlement | payout | fee | transfer | other
+  status       String       @default("success") // success | failed | pending
+  reference    String? // gateway payment id / bank ref no
+  utr          String? // settlement UTR — the key that links gateway rows to the bank credit
+  settlementId String? // gateway settlement batch id
+  orderId      String?
+  customer     String? // email / phone / VPA
+  method       String? // upi | card | netbanking | wallet | neft | imps | rtgs
+  description  String?
+  fingerprint  String // dedupes re-imported rows
+  matchId      String?
+  match        Match?       @relation(fields: [matchId], references: [id], onDelete: SetNull)
+  createdAt    DateTime     @default(now())
+  exceptions   Exception[]
+
+  @@unique([orgId, fingerprint])
+  @@index([orgId, source, date])
+  @@index([orgId, utr])
+}
+
+/// A group of gateway transactions settled by one bank credit (or a 1:1 pairing).
+model Match {
+  id           String        @id @default(cuid())
+  orgId        String
+  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  runId        String?
+  rule         String // utr | settlement_id | amount_date | manual
+  confidence   Int // 0–100
+  expected     Float // net expected from gateway rows
+  received     Float // bank credit amount
+  difference   Float // received - expected
+  status       String        @default("auto") // auto | confirmed | manual
+  createdAt    DateTime      @default(now())
+  transactions Transaction[]
+}
+
+model Exception {
+  id            String       @id @default(cuid())
+  orgId         String
+  org           Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  runId         String?
+  type          String // missing_settlement | duplicate_payment | refund | failed_transaction | amount_mismatch | unmatched_credit | failed_but_settled
+  severity      String // high | medium | low
+  amount        Float
+  title         String
+  detail        String?
+  transactionId String?
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  relatedIds    String       @default("") // comma-separated transaction ids (e.g. the duplicate group)
+  key           String // stable identity so re-runs keep resolution notes
+  status        String       @default("open") // open | resolved | ignored
+  note          String?
+  resolvedAt    DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@unique([orgId, key])
+  @@index([orgId, status, type])
+}
+
+model Run {
+  id         String       @id @default(cuid())
+  orgId      String
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  matched    Int
+  exceptions Int
+  matchRate  Float
+  durationMs Int
+  createdAt  DateTime     @default(now())
+}
