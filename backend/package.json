@@ -1,5 +1,5 @@
 {
-  "name": "settlematch-backend",
+  "name": "settlesense-backend",
   "version": "0.1.0",
   "private": true,
   "type": "commonjs",
@@ -14,6 +14,7 @@
     "test": "tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",

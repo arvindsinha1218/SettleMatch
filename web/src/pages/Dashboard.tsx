@@ -1,13 +1,14 @@
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AlertTriangle, ArrowRight, Banknote, CheckCircle2, Clock, Percent, RefreshCw, Upload } from "lucide-react";
+import { AlertTriangle, ArrowRight, Banknote, CheckCircle2, Clock, HandCoins, Percent, RefreshCw, TrendingDown, Upload } from "lucide-react";
 import { api, EXCEPTION_LABEL, fmtDay, fmtTime, inr, post } from "../lib/api";
 import { Empty, PageHeader, Stat } from "../components/ui";
 
 type Dash = {
   lastRun: { createdAt: string; durationMs: number } | null;
-  kpis: { matchRate: number; gatewayRows: number; matchedRows: number; collected: number; settled: number; unsettled: number; fees: number; refunds: number; failed: number; failedAmount: number; settlementGap: number; unmatchedBankCredits: number; openExceptions: number; highExceptions: number };
+  kpis: { matchRate: number; gatewayRows: number; matchedRows: number; collected: number; settled: number; unsettled: number; fees: number; refunds: number; failed: number; failedAmount: number; settlementGap: number; unmatchedBankCredits: number; openExceptions: number; highExceptions: number; delayed: number };
+  leakage: { atRisk: number; gateway: number; customer: number; chargeback: number; underRecovery: number; recovered: number; openCases: number; followUpsDue: number };
   exceptionsByType: { type: string; count: number; amount: number; high: number }[];
   daily: { day: string; collected: number; received: number; unsettled: number }[];
   byAccount: { id: string; name: string; provider: string; rows: number; matched: number; collected: number; settled: number; pending: number; fees: number; matchRate: number }[];
@@ -48,6 +49,27 @@ export default function Dashboard() {
       />
       {d && (
         <>
+          <div className="card mb-4 grid gap-4 border-red-100 bg-gradient-to-r from-red-50/60 to-white p-5 md:grid-cols-4">
+            <div className="md:col-span-1">
+              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-red-700"><TrendingDown size={14} /> Leakage found</div>
+              <div className="mt-1 text-3xl font-semibold tabular-nums text-red-600">{inr(d.leakage.atRisk)}</div>
+              <div className="text-xs text-slate-500">{inr(d.leakage.gateway)} owed by gateways · {inr(d.leakage.customer)} owed to customers</div>
+            </div>
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Under recovery</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums text-amber-600">{inr(d.leakage.underRecovery)}</div>
+              <div className="text-xs text-slate-500">{d.leakage.openCases} open case(s){d.leakage.followUpsDue ? <span className="text-amber-700"> · {d.leakage.followUpsDue} follow-up(s) due</span> : null}</div>
+            </div>
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Recovered</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums text-emerald-600">{inr(d.leakage.recovered)}</div>
+              <div className="text-xs text-slate-500">{d.kpis.delayed} delayed settlement(s)</div>
+            </div>
+            <div className="flex flex-col justify-center gap-2">
+              <Link to="/exceptions?leakage=gateway" className="btn-primary"><HandCoins size={14} /> Recover money owed</Link>
+              <Link to="/leakage" className="btn-ghost">Monthly leakage report</Link>
+            </div>
+          </div>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Match rate" value={`${d.kpis.matchRate}%`} hint={`${d.kpis.matchedRows.toLocaleString("en-IN")} of ${d.kpis.gatewayRows.toLocaleString("en-IN")} gateway rows`} icon={<Percent size={16} />} tone={d.kpis.matchRate >= 95 ? "green" : "amber"} />
             <Stat label="Settled to bank" value={inr(d.kpis.settled)} hint={`Collected ${inr(d.kpis.collected)} net of fees`} icon={<CheckCircle2 size={16} />} />

@@ -16,6 +16,8 @@ import Exceptions from "./pages/Exceptions";
 import Reports from "./pages/Reports";
 import Billing from "./pages/Billing";
 import Settings from "./pages/Settings";
+import Recovery, { EvidenceReport, RecoveryCaseView } from "./pages/Recovery";
+import Leakage from "./pages/Leakage";
 
 const qc = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } } });
 
@@ -40,6 +42,10 @@ createRoot(document.getElementById("root")!).render(
             <Route path="settlements" element={<Settlements />} />
             <Route path="exceptions" element={<Exceptions />} />
             <Route path="reports" element={<Reports />} />
+            <Route path="recovery" element={<Recovery />} />
+            <Route path="recovery/:id" element={<RecoveryCaseView />} />
+            <Route path="recovery/:id/evidence" element={<EvidenceReport />} />
+            <Route path="leakage" element={<Leakage />} />
             <Route path="billing" element={<Billing />} />
             <Route path="settings" element={<Settings />} />
           </Route>

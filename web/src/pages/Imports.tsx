@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, FileSpreadsheet, Trash2, Upload } from "lucide-react";
 import { api, del, download, fmtDate, fmtTime, inr, post, type Account } from "../lib/api";
 import { Badge, Empty, ErrorText, Field, PageHeader } from "../components/ui";
+import { isExcel, xlsxToCsv } from "../lib/excel";
 
 const FIELD_LABEL: Record<string, string> = {
   date: "Date", description: "Narration / description", reference: "Reference / payment ID", amount: "Amount", credit: "Credit / deposit", debit: "Debit / withdrawal",
@@ -12,6 +13,7 @@ const FIELD_LABEL: Record<string, string> = {
 const FORMAT_LABEL: Record<string, string> = { razorpay: "Razorpay settlement report", cashfree: "Cashfree payments report", payu: "PayU transactions", stripe: "Stripe balance report", bank_statement: "Bank statement", generic: "Generic CSV" };
 
 type Preview = {
+  mismatch: string | null;
   format: string; headers: string[]; mapping: Record<string, string>; totalRows: number; parsedRows: number; errors: { line: number; message: string }[];
   sample: { date: string; direction: string; amount: number; fee: number; net: number; kind: string; status: string; reference: string | null; utr: string | null; description: string | null; orderId: string | null }[];
   summary: { credits: number; creditAmount: number; debits: number; debitAmount: number; from: string | null; to: string | null };
@@ -36,12 +38,18 @@ export default function Imports() {
   });
   const remove = useMutation({ mutationFn: (id: string) => del(`/imports/${id}`), onSuccess: () => qc.invalidateQueries() });
 
+  const [readErr, setReadErr] = useState<unknown>(null);
   async function pick(f: File | undefined) {
     if (!f) return;
-    setDone(null);
-    const text = await f.text();
-    setFile({ name: f.name, text });
-    setMapping(undefined);
+    setDone(null); setReadErr(null);
+    try {
+      // Excel files are converted to CSV in the browser; the server only ever sees CSV text.
+      const text = isExcel(f.name) ? await xlsxToCsv(f) : await f.text();
+      setFile({ name: f.name, text });
+      setMapping(undefined);
+    } catch {
+      setReadErr(new Error(`Could not read ${f.name}. Save it as .xlsx or .csv and try again.`));
+    }
   }
   // Preview as soon as both the file and the account are chosen.
   const ready = !!file && !!accountId;
@@ -56,7 +64,7 @@ export default function Imports() {
 
   return (
     <>
-      <PageHeader title="Import statements" subtitle="Upload a bank statement or a gateway settlement report (CSV). Columns are detected automatically and rows imported before are skipped." />
+      <PageHeader title="Import statements" subtitle="Upload a bank statement or a gateway settlement report (CSV or Excel). Columns are detected automatically and rows imported before are skipped." />
 
       {done && (
         <div className="card mb-6 flex flex-wrap items-center justify-between gap-3 border-emerald-200 bg-emerald-50 p-4">
@@ -79,14 +87,15 @@ export default function Imports() {
                 <optgroup label="Payment gateways">{accounts.data?.filter((a) => a.kind === "gateway").map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>
               </select>
             </Field>
-            <Field label="2. CSV file">
+            <Field label="2. CSV or Excel file">
               <label className="input flex cursor-pointer items-center gap-2 text-slate-500 hover:bg-slate-50">
-                <FileSpreadsheet size={16} /> <span className="truncate">{file?.name ?? "Choose a .csv export…"}</span>
-                <input type="file" accept=".csv,.txt,text/csv" className="hidden" onChange={(e) => { preview.reset(); pick(e.target.files?.[0]); e.target.value = ""; }} />
+                <FileSpreadsheet size={16} /> <span className="truncate">{file?.name ?? "Choose a .csv or .xlsx export…"}</span>
+                <input type="file" accept=".csv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => { preview.reset(); pick(e.target.files?.[0]); e.target.value = ""; }} />
               </label>
             </Field>
           </div>
-          <p className="text-xs text-slate-500">Excel files: open them and use <i>Save as → CSV</i>. Statement preambles and footers (account details, opening balance, totals) are skipped automatically.</p>
+          <p className="text-xs text-slate-500">Excel (.xlsx) files are read in your browser; the first sheet is imported. Older .xls files: open them and use <i>Save as → .xlsx or CSV</i>. Statement preambles and footers (account details, opening balance, totals) are skipped automatically.</p>
+          <ErrorText error={readErr} />
           <ErrorText error={preview.error} />
 
           {p && (
@@ -96,6 +105,7 @@ export default function Imports() {
                 <span className="font-medium text-slate-800">Detected: {FORMAT_LABEL[p.format] ?? p.format}</span>
                 <span className="text-slate-500">· {p.parsedRows.toLocaleString("en-IN")} of {p.totalRows.toLocaleString("en-IN")} rows read · {fmtDate(p.summary.from)} – {fmtDate(p.summary.to)}</span>
               </div>
+              {p.mismatch && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{p.mismatch}</p>}
               <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                 <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500">Credits</div><div className="font-semibold tabular-nums">{p.summary.credits} · {inr(p.summary.creditAmount)}</div></div>
                 <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500">Debits</div><div className="font-semibold tabular-nums">{p.summary.debits} · {inr(p.summary.debitAmount)}</div></div>
@@ -139,7 +149,7 @@ export default function Imports() {
               <ErrorText error={commit.error} />
               <div className="flex justify-end gap-2">
                 <button className="btn-ghost" onClick={() => { setFile(null); preview.reset(); }}>Cancel</button>
-                <button className="btn-primary" disabled={commit.isPending || !p.parsedRows} onClick={() => commit.mutate()}><Upload size={14} /> {commit.isPending ? "Importing & reconciling…" : `Import ${p.parsedRows.toLocaleString("en-IN")} rows & reconcile`}</button>
+                <button className="btn-primary" disabled={commit.isPending || !p.parsedRows || !!p.mismatch} onClick={() => commit.mutate()}><Upload size={14} /> {commit.isPending ? "Importing & reconciling…" : `Import ${p.parsedRows.toLocaleString("en-IN")} rows & reconcile`}</button>
               </div>
             </div>
           )}

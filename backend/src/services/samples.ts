@@ -2,7 +2,8 @@
  * Generates realistic sample exports — HDFC & ICICI bank statements and Razorpay / Cashfree / PayU reports —
  * for the demo workspace, the seed and the "Download sample files" button.
  * Planted issues: a missing Razorpay settlement, a short Cashfree settlement, duplicate payments,
- * refunds, failed payments, a failed-but-settled row, a missing PayU day and an unexplained Paytm credit.
+ * refunds, failed payments, a failed-but-settled row, a missing PayU day, an unexplained Paytm credit,
+ * Razorpay card fees above the contracted 2% for four days, and late settlements.
  */
 import { toCsv } from "./csv";
 
@@ -58,6 +59,7 @@ export function generateSamples(opts: { days?: number; end?: Date; seed?: number
     return out;
   }
   const rzp = payments("pay_", [28, 42], 0.02, 0, ["upi", "card", "netbanking", "wallet"]);
+  for (let d = 20; d <= 23 && d < days; d++) for (const p of rzp[d]) if (p.method === "card") { p.fee = r2(p.amount * 0.025); p.tax = r2(p.fee * 0.18); }
   const cf = payments("", [14, 24], 0.019, 0.04, ["upi", "credit_card", "debit_card", "net_banking"]);
   const payu = payments("", [6, 12], 0.02, 0.03, ["UPI", "CC", "DC", "NB"]);
   cf.flat().forEach((p) => (p.id = digits(10)));
@@ -90,10 +92,10 @@ export function generateSamples(opts: { days?: number; end?: Date; seed?: number
   { const d = dupDays[0]; const dup = rzp[d][rzp[d].length - 1]; rzpRefunds[d + 1].push({ ...dup, id: `rfnd_${hex(14)}`, fee: 0, tax: 0, at: at(d + 1), kind: "refund" }); }
 
   // --- Settlements (one batch per gateway per day; T+2 Razorpay & PayU, T+1 Cashfree) ---
-  function settle(pays: Pay[][], refs: Pay[][], lag: number, utrPrefix: string, sidPrefix: string): Batch[] {
+  function settle(pays: Pay[][], refs: Pay[][], lag: number, utrPrefix: string, sidPrefix: string, lateDays: Record<number, number> = {}): Batch[] {
     const out: Batch[] = [];
     for (let i = 0; i < days; i++) {
-      const settleOn = dayDate(i + lag);
+      const settleOn = dayDate(i + lag + (lateDays[i] ?? 0));
       if (settleOn > end) break; // not yet settled
       const rows = [...pays[i].filter((p) => p.status === "success"), ...refs[i]];
       const net = r2(rows.reduce((s, p) => s + (p.kind === "payment" ? r2(p.amount - r2(p.fee + p.tax)) : -p.amount), 0));
@@ -102,8 +104,8 @@ export function generateSamples(opts: { days?: number; end?: Date; seed?: number
     }
     return out;
   }
-  const rzpB = settle(rzp, rzpRefunds, 2, "YESBN5", "setl_");
-  const cfB = settle(cf, cfRefunds, 1, "ICICN5", "");
+  const rzpB = settle(rzp, rzpRefunds, 2, "YESBN5", "setl_", { 7: 3, 24: 2 });
+  const cfB = settle(cf, cfRefunds, 1, "ICICN5", "", { 12: 4 });
   const payuB = settle(payu, payu.map(() => []), 2, "HDFCN5", "");
   cfB.forEach((b) => (b.sid = digits(7)));
 

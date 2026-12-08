@@ -100,7 +100,7 @@ exceptions.get("/", async (req, res) => {
   if (q.status) where.status = q.status;
   if (q.severity) where.severity = q.severity;
   const [rows, counts] = await Promise.all([
-    prisma.exception.findMany({ where, orderBy: [{ createdAt: "desc" }], take: 1000, include: { transaction: { select: { id: true, date: true, reference: true, orderId: true, utr: true, account: { select: { name: true } } } } } }),
+    prisma.exception.findMany({ where, orderBy: [{ createdAt: "desc" }], take: 1000, include: { case: { select: { id: true, number: true, status: true } }, transaction: { select: { id: true, date: true, reference: true, orderId: true, utr: true, account: { select: { name: true } } } } } }),
     prisma.exception.groupBy({ by: ["type", "status"], where: { orgId }, _count: true, _sum: { amount: true } }),
   ]);
   const sev = { high: 0, medium: 1, low: 2 } as Record<string, number>;
@@ -135,6 +135,12 @@ dashboard.get("/", async (req, res) => {
     prisma.run.findFirst({ where: { orgId }, orderBy: { createdAt: "desc" } }),
     prisma.match.findMany({ where: { orgId }, select: { difference: true } }),
   ]);
+  const [leak, caseRows] = await Promise.all([
+    prisma.exception.groupBy({ by: ["leakage"], where: { orgId, status: "open", leakage: { not: "none" } }, _sum: { recoverable: true }, _count: true }),
+    prisma.recoveryCase.findMany({ where: { orgId }, select: { status: true, claimAmount: true, recoveredAmount: true, followUpAt: true } }),
+  ]);
+  const openCases = caseRows.filter((c) => !["recovered", "written_off", "closed"].includes(c.status));
+  const leakSum = (k?: string) => round2(leak.filter((l) => !k || l.leakage === k).reduce((s, l) => s + (l._sum.recoverable ?? 0), 0));
   const settleable = gw.filter((t) => t.status === "success" && t.kind !== "settlement");
   const matched = settleable.filter((t) => t.matchId);
   const sum = (a: { net: number; direction: string }[]) => round2(a.reduce((s, t) => s + (t.direction === "credit" ? t.net : -t.net), 0));
@@ -172,6 +178,13 @@ dashboard.get("/", async (req, res) => {
       unmatchedBankCredits: bankCredits.filter((c) => !c.matchId && c.kind === "settlement").length,
       openExceptions: openEx.reduce((s, e) => s + e._count, 0),
       highExceptions: openEx.filter((e) => e.severity === "high").reduce((s, e) => s + e._count, 0),
+      delayed: openEx.filter((e) => e.type === "delayed_settlement").reduce((s, e) => s + e._count, 0),
+    },
+    leakage: {
+      atRisk: leakSum(), gateway: leakSum("gateway"), customer: leakSum("customer"), chargeback: leakSum("chargeback"),
+      underRecovery: round2(openCases.reduce((s, c) => s + c.claimAmount - c.recoveredAmount, 0)),
+      recovered: round2(caseRows.reduce((s, c) => s + c.recoveredAmount, 0)),
+      openCases: openCases.length, followUpsDue: openCases.filter((c) => c.followUpAt && c.followUpAt <= new Date()).length,
     },
     exceptionsByType: Object.values(openEx.reduce((acc, e) => {
       const x = (acc[e.type] ??= { type: e.type, count: 0, amount: 0, high: 0 });
@@ -269,12 +282,12 @@ function csv(res: any, name: string, body: string) {
 export const settings = Router();
 
 settings.get("/", async (req, res) => {
-  res.json(await prisma.organization.findUniqueOrThrow({ where: { id: orgOf(req) }, select: { name: true, amountTolerance: true, settlementDays: true, dateWindowDays: true, duplicateWindowMin: true } }));
+  res.json(await prisma.organization.findUniqueOrThrow({ where: { id: orgOf(req) }, select: { name: true, amountTolerance: true, settlementDays: true, dateWindowDays: true, duplicateWindowMin: true, feeTolerancePct: true } }));
 });
 settings.put("/", async (req, res) => {
   const b = z.object({
     name: z.string().min(2), amountTolerance: z.number().min(0).max(1000), settlementDays: z.number().int().min(0).max(30),
-    dateWindowDays: z.number().int().min(0).max(30), duplicateWindowMin: z.number().int().min(1).max(1440),
+    dateWindowDays: z.number().int().min(0).max(30), duplicateWindowMin: z.number().int().min(1).max(1440), feeTolerancePct: z.number().min(0).max(100),
   }).parse(req.body);
   const orgId = orgOf(req);
   await prisma.organization.update({ where: { id: orgId }, data: b });
@@ -287,12 +300,12 @@ billing.get("/", async (req, res) => {
   const orgId = orgOf(req);
   const org = await prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
   const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-  const [accounts, txns] = await Promise.all([prisma.account.count({ where: { orgId } }), prisma.transaction.count({ where: { orgId, createdAt: { gte: monthStart } } })]);
-  res.json({ plan: planOf(org.plan), status: org.subscriptionStatus, currentPeriodEnd: org.currentPeriodEnd, isDemo: org.isDemo, usage: { accounts, txnsThisMonth: txns } });
+  const [gateways, banks, txns] = await Promise.all([prisma.account.count({ where: { orgId, kind: "gateway" } }), prisma.account.count({ where: { orgId, kind: "bank" } }), prisma.transaction.count({ where: { orgId, createdAt: { gte: monthStart } } })]);
+  res.json({ plan: planOf(org.plan), status: org.subscriptionStatus, currentPeriodEnd: org.currentPeriodEnd, isDemo: org.isDemo, usage: { gateways, banks, txnsThisMonth: txns } });
 });
 /** Mock checkout — swap for Razorpay Subscriptions in production (see README). */
 billing.post("/subscribe", async (req, res) => {
-  const b = z.object({ plan: z.enum(["starter", "growth", "enterprise"]), cycle: z.enum(["monthly", "yearly"]).default("monthly") }).parse(req.body);
+  const b = z.object({ plan: z.enum(["starter", "growth", "professional", "enterprise"]), cycle: z.enum(["monthly", "yearly"]).default("monthly") }).parse(req.body);
   const orgId = orgOf(req);
   const org = await prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
   if (org.isDemo) throw new HttpError(400, "Demo workspaces cannot subscribe. Create your own account first.");

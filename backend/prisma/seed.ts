@@ -8,7 +8,7 @@ const EMAIL = "owner@settlematch.dev";
 async function main() {
   await prisma.organization.deleteMany({ where: { users: { some: { email: EMAIL } } } });
   const org = await prisma.organization.create({
-    data: { name: "Nova Retail Pvt Ltd", plan: "growth", subscriptionStatus: "trialing", currentPeriodEnd: addDays(new Date(), 14) },
+    data: { name: "Nova Retail Pvt Ltd", plan: "professional", subscriptionStatus: "trialing", currentPeriodEnd: addDays(new Date(), 14) },
   });
   await prisma.user.create({ data: { orgId: org.id, name: "Priya Sharma", email: EMAIL, passwordHash: await bcrypt.hash("Owner@12345", 10), role: "ADMIN" } });
   const result = await loadSampleData(org.id);

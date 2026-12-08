@@ -1,4 +1,4 @@
-// SettleMatch — payment reconciliation for businesses on multiple gateways and bank accounts.
+// SettleSense — payment leakage detection & recovery for businesses on multiple gateways and bank accounts.
 // SQLite for local dev. For production (Neon Postgres) change provider to "postgresql".
 
 generator client {
@@ -14,12 +14,14 @@ model Organization {
   id                 String    @id @default(cuid())
   name               String
   // Reconciliation settings
-  amountTolerance    Float     @default(1)  // ₹ difference still treated as a match
-  settlementDays     Int       @default(3)  // gateway payment unsettled after T+N days → missing settlement
-  dateWindowDays     Int       @default(3)  // how far a bank credit may lag the expected settlement date
+  amountTolerance    Float     @default(1) // ₹ difference still treated as a match
+  settlementDays     Int       @default(3) // gateway payment unsettled after T+N days → missing settlement
+  dateWindowDays     Int       @default(3) // how far a bank credit may lag the expected settlement date
   duplicateWindowMin Int       @default(15) // same customer + amount within N minutes → possible duplicate
+  feeTolerancePct    Float     @default(5) // fee above contracted MDR+GST by more than this % → fee discrepancy
+  nextCaseNo         Int       @default(1)
   // Subscription
-  plan               String    @default("growth") // starter | growth | enterprise
+  plan               String    @default("professional") // starter | growth | professional | enterprise
   subscriptionStatus String    @default("trialing") // trialing | active | cancelled
   currentPeriodEnd   DateTime?
   // Self-serve demo
@@ -34,6 +36,7 @@ model Organization {
   matches      Match[]
   exceptions   Exception[]
   runs         Run[]
+  cases        RecoveryCase[]
 }
 
 model User {
@@ -49,18 +52,25 @@ model User {
 
 /// A bank account or a payment-gateway merchant account.
 model Account {
-  id           String        @id @default(cuid())
+  id           String         @id @default(cuid())
   orgId        String
-  org          Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  org          Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
   kind         String // bank | gateway
   name         String // "HDFC Current 4521", "Razorpay – Main"
   provider     String // hdfc | icici | sbi | axis | kotak | razorpay | cashfree | payu | stripe | paytm | phonepe | other
   identifier   String? // last digits of the account / merchant id
   // Gateway accounts settle into this bank account
   settlesToId  String?
-  settlesTo    Account?      @relation("Settlement", fields: [settlesToId], references: [id], onDelete: SetNull)
-  gateways     Account[]     @relation("Settlement")
-  createdAt    DateTime      @default(now())
+  settlesTo    Account?       @relation("Settlement", fields: [settlesToId], references: [id], onDelete: SetNull)
+  gateways     Account[]      @relation("Settlement")
+  // Contracted pricing (gateways). mdrRate applies to every method unless mdrRates overrides it, e.g. {"upi":0,"card":1.9}
+  mdrRate      Float? // % of payment amount; null = not configured, fee checks skipped
+  mdrRates     String         @default("{}")
+  gstOnFee     Float          @default(18)
+  settlementDays Int? // this gateway's cycle (T+N business days); null = workspace default
+  supportEmail String? // where recovery tickets for this gateway go
+  cases        RecoveryCase[]
+  createdAt    DateTime       @default(now())
   imports      Import[]
   transactions Transaction[]
 }
@@ -133,23 +143,29 @@ model Match {
 }
 
 model Exception {
-  id            String       @id @default(cuid())
+  id            String        @id @default(cuid())
   orgId         String
-  org           Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  org           Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
   runId         String?
-  type          String // missing_settlement | duplicate_payment | refund | failed_transaction | amount_mismatch | unmatched_credit | failed_but_settled
+  type          String // missing_settlement | amount_mismatch | fee_discrepancy | delayed_settlement | duplicate_payment | refund | failed_transaction | unmatched_credit | failed_but_settled
   severity      String // high | medium | low
   amount        Float
   title         String
   detail        String?
   transactionId String?
-  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
-  relatedIds    String       @default("") // comma-separated transaction ids (e.g. the duplicate group)
+  transaction   Transaction?  @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  relatedIds    String        @default("") // comma-separated transaction ids (e.g. the duplicate group)
   key           String // stable identity so re-runs keep resolution notes
-  status        String       @default("open") // open | resolved | ignored
+  status        String        @default("open") // open | resolved | ignored
   note          String?
+  recoverable   Float         @default(0) // money at risk: owed by the gateway, to a customer, or under chargeback
+  leakage       String        @default("none") // gateway | customer | chargeback | none
+  aiExplanation String?
+  aiAt          DateTime?
+  caseId        String?
+  case          RecoveryCase? @relation(fields: [caseId], references: [id], onDelete: SetNull)
   resolvedAt    DateTime?
-  createdAt     DateTime     @default(now())
+  createdAt     DateTime      @default(now())
 
   @@unique([orgId, key])
   @@index([orgId, status, type])
@@ -164,4 +180,45 @@ model Run {
   matchRate  Float
   durationMs Int
   createdAt  DateTime     @default(now())
+}
+
+/// A claim raised with a gateway (or a refund owed to customers), built from one or more exceptions.
+model RecoveryCase {
+  id              String       @id @default(cuid())
+  orgId           String
+  org             Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  number          String // CASE-0001
+  accountId       String?
+  account         Account?     @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  title           String
+  category        String // gateway | customer | chargeback
+  status          String       @default("draft") // draft | raised | in_progress | recovered | partially_recovered | written_off | closed
+  claimAmount     Float // computed from source transactions when the case is created
+  recoveredAmount Float        @default(0)
+  ticketRef       String? // gateway support ticket number
+  subject         String?
+  body            String? // ticket / email text (AI or template drafted, editable)
+  explanation     String? // plain-language summary for the finance team
+  draftEngine     String? // ai | template
+  draftWarnings   String? // figures in the AI draft that could not be traced to source records
+  followUpAt      DateTime?
+  raisedAt        DateTime?
+  closedAt        DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  exceptions      Exception[]
+  events          CaseEvent[]
+
+  @@unique([orgId, number])
+}
+
+model CaseEvent {
+  id        String       @id @default(cuid())
+  caseId    String
+  case      RecoveryCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  type      String // created | drafted | raised | note | follow_up | recovered | status
+  text      String
+  amount    Float?
+  author    String?
+  createdAt DateTime     @default(now())
 }

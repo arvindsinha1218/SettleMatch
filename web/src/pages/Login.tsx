@@ -25,18 +25,18 @@ export default function Login({ mode }: { mode: "login" | "register" }) {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="hidden flex-col justify-between bg-indigo-700 p-10 text-white lg:flex">
-        <div className="flex items-center gap-2 text-lg font-semibold"><Logo className="bg-white/15" /> SettleMatch</div>
+        <div className="flex items-center gap-2 text-lg font-semibold"><Logo className="bg-white/15" /> SettleSense</div>
         <div>
-          <h1 className="text-3xl font-semibold leading-tight">Payment reconciliation for businesses with many gateways and bank accounts.</h1>
+          <h1 className="text-3xl font-semibold leading-tight">Find every missing rupee. Recover every settlement.</h1>
           <ul className="mt-6 space-y-2 text-indigo-100">
-            <li>• Import bank statements and gateway reports</li>
-            <li>• Match settlements automatically by UTR, amount and date</li>
-            <li>• Catch missing settlements and duplicate payments</li>
-            <li>• Track refunds and failed transactions</li>
-            <li>• Export reconciliation reports for your CA</li>
+            <li>• Reconcile gateway reports against bank statements</li>
+            <li>• Catch missing settlements, duplicates and delays</li>
+            <li>• Flag MDR and GST overcharges against your contract</li>
+            <li>• AI explanations and evidence for every mismatch</li>
+            <li>• Track recovery cases until the money is back</li>
           </ul>
         </div>
-        <div className="text-sm text-indigo-200">From ₹4,999/month · 14-day free trial</div>
+        <div className="text-sm text-indigo-200">From ₹2,999/month · 14-day free trial · read-only CSV/Excel imports</div>
       </div>
       <div className="flex items-center justify-center p-6">
         <form onSubmit={submit} className="w-full max-w-sm space-y-4">

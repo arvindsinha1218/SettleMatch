@@ -1,4 +1,4 @@
-const TOKEN_KEY = "settlematch.token";
+const TOKEN_KEY = "settlesense.token";
 
 export const auth = {
   get token() { return localStorage.getItem(TOKEN_KEY); },
@@ -6,7 +6,7 @@ export const auth = {
   clear() { localStorage.removeItem(TOKEN_KEY); },
 };
 
-export const UPGRADE_EVENT = "settlematch:upgrade-required";
+export const UPGRADE_EVENT = "settlesense:upgrade-required";
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -56,7 +56,12 @@ export const EXCEPTION_LABEL: Record<string, string> = {
   failed_transaction: "Failed transaction",
   failed_but_settled: "Failed but settled",
   unmatched_credit: "Unmatched bank credit",
+  fee_discrepancy: "MDR / GST overcharge",
+  delayed_settlement: "Delayed settlement",
 };
+export const LEAKAGE_LABEL: Record<string, string> = { gateway: "Owed by gateway", customer: "Owed to customer", chargeback: "Chargeback", none: "—" };
+export const CASE_STATUS: Record<string, string> = { draft: "Draft", raised: "Raised", in_progress: "In progress", recovered: "Recovered", partially_recovered: "Partially recovered", written_off: "Written off", closed: "Closed" };
+export const METHODS = ["card", "upi", "netbanking", "wallet", "emi"] as const;
 export const RULE_LABEL: Record<string, string> = { utr: "UTR", settlement_id: "Settlement ID", amount_date: "Amount + date", manual: "Manual" };
 export const PROVIDERS = {
   bank: [["hdfc", "HDFC Bank"], ["icici", "ICICI Bank"], ["sbi", "State Bank of India"], ["axis", "Axis Bank"], ["kotak", "Kotak Mahindra"], ["yes", "Yes Bank"], ["idfc", "IDFC First"], ["other", "Other bank"]],
@@ -70,6 +75,7 @@ export type Me = {
 };
 export type Account = {
   id: string; kind: "bank" | "gateway"; name: string; provider: string; identifier: string | null; settlesToId: string | null; settlesTo: { id: string; name: string } | null;
+  mdrRate: number | null; mdrRates: string; gstOnFee: number; settlementDays: number | null; supportEmail: string | null;
   txnCount: number; matchedCount: number; firstDate: string | null; lastDate: string | null;
 };
 export type Txn = {
@@ -79,7 +85,15 @@ export type Txn = {
 };
 export type Exception = {
   id: string; type: string; severity: "high" | "medium" | "low"; amount: number; title: string; detail: string | null; status: "open" | "resolved" | "ignored"; note: string | null;
-  relatedIds: string; createdAt: string; resolvedAt: string | null;
+  relatedIds: string; createdAt: string; resolvedAt: string | null; recoverable: number; leakage: "gateway" | "customer" | "chargeback" | "none";
+  aiExplanation: string | null; aiAt: string | null; caseId: string | null;
   transaction: { id: string; date: string; reference: string | null; orderId: string | null; utr: string | null; account: { name: string } } | null;
 };
-export type Plan = { id: string; name: string; tagline: string; priceMonthly: number; priceYearly: number; accounts: number | null; txnsPerMonth: number | null; highlights: string[] };
+export type Plan = { id: string; name: string; tagline: string; priceMonthly: number; priceYearly: number; gateways: number | null; banks: number | null; txnsPerMonth: number | null; ai: boolean; recovery: boolean; highlights: string[] };
+export type CaseEvent = { id: string; type: string; text: string; amount: number | null; author: string | null; createdAt: string };
+export type RecoveryCase = {
+  id: string; number: string; title: string; category: string; status: string; claimAmount: number; recoveredAmount: number; ticketRef: string | null;
+  subject: string | null; body: string | null; explanation: string | null; draftEngine: string | null; draftWarnings: string | null;
+  followUpAt: string | null; raisedAt: string | null; closedAt: string | null; createdAt: string; updatedAt: string;
+  account: { id: string; name: string; provider: string; supportEmail: string | null; identifier: string | null } | null;
+};

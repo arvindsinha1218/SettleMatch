@@ -14,7 +14,7 @@ r.post("/register", async (req, res) => {
   const b = z.object({ business: z.string().min(2), name: z.string().min(2), email: z.email(), password: z.string().min(8) }).parse(req.body);
   const email = b.email.toLowerCase();
   if (await prisma.user.findUnique({ where: { email } })) return res.status(409).json({ error: "An account with this email already exists" });
-  const org = await prisma.organization.create({ data: { name: b.business, plan: "growth", subscriptionStatus: "trialing", currentPeriodEnd: addDays(new Date(), TRIAL_DAYS) } });
+  const org = await prisma.organization.create({ data: { name: b.business, plan: "professional", subscriptionStatus: "trialing", currentPeriodEnd: addDays(new Date(), TRIAL_DAYS) } });
   const user = await prisma.user.create({ data: { orgId: org.id, name: b.name, email, passwordHash: await bcrypt.hash(b.password, 10), role: "ADMIN" } });
   const au: AuthUser = { id: user.id, orgId: org.id, role: "ADMIN", name: user.name };
   res.status(201).json({ token: signToken(au), user: au });
@@ -36,7 +36,7 @@ r.post("/demo", async (req, res) => {
   if (recent.length >= 5) return res.status(429).json({ error: "Too many demo workspaces from this network. Try again in an hour." });
   demoHits.set(ip, [...recent, Date.now()]);
   const id = crypto.randomBytes(6).toString("hex");
-  const { org, user } = await createDemoWorkspace({ name: "Demo Finance Lead", email: `demo-${id}@demo.settlematch.local`, passwordHash: await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 8) });
+  const { org, user } = await createDemoWorkspace({ name: "Demo Finance Lead", email: `demo-${id}@demo.settlesense.local`, passwordHash: await bcrypt.hash(crypto.randomBytes(24).toString("hex"), 8) });
   const au: AuthUser = { id: user.id, orgId: org.id, role: "ADMIN", name: user.name };
   res.status(201).json({ token: signToken(au), user: au });
 });

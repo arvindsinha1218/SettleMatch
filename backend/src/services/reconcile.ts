@@ -1,7 +1,7 @@
 import { prisma } from "../lib/db";
 import { HttpError } from "../lib/auth";
 import { round2 } from "../lib/util";
-import { parseStatement, type Mapping } from "./importer";
+import { parseStatement, type Mapping, kindMismatch } from "./importer";
 import { assertImportAllowed } from "../lib/plans";
 import { reconcile, type EngineTxn } from "./engine";
 
@@ -33,9 +33,13 @@ export async function runReconciliation(orgId: string) {
 
   // Exceptions: upsert by stable key so resolved/ignored status and notes stick; open ones that no longer apply are removed.
   const keys = new Set(result.exceptions.map((e) => e.key));
-  await prisma.exception.deleteMany({ where: { orgId, status: "open", key: { notIn: [...keys] } } });
+  // Exceptions already attached to a recovery case are evidence — never delete them.
+  await prisma.exception.deleteMany({ where: { orgId, status: "open", caseId: null, key: { notIn: [...keys] } } });
   for (const e of result.exceptions) {
-    const data = { type: e.type, severity: e.severity, amount: e.amount, title: e.title, detail: e.detail, transactionId: e.transactionId, relatedIds: e.relatedIds.join(","), runId: run.id };
+    const data = {
+      type: e.type, severity: e.severity, amount: e.amount, title: e.title, detail: e.detail, transactionId: e.transactionId, relatedIds: e.relatedIds.join(","), runId: run.id,
+      recoverable: e.recoverable, leakage: e.leakage,
+    };
     await prisma.exception.upsert({ where: { orgId_key: { orgId, key: e.key } }, create: { orgId, key: e.key, ...data }, update: data });
   }
 
@@ -49,6 +53,8 @@ export async function importStatement(orgId: string, accountId: string, fileName
   const account = await prisma.account.findFirst({ where: { id: accountId, orgId } });
   if (!account) throw new HttpError(404, "Account not found");
   const parsed = parseStatement(text, account.id, account.kind as "bank" | "gateway", mapping);
+  const mismatch = kindMismatch(parsed.format, account.kind as "bank" | "gateway", account.name);
+  if (mismatch) throw new HttpError(400, mismatch);
   if (!parsed.rows.length) throw new HttpError(400, parsed.errors[0]?.message ?? "No transactions found in the file");
 
   const existing = new Set((await prisma.transaction.findMany({ where: { orgId, fingerprint: { in: parsed.rows.map((r) => r.fingerprint) } }, select: { fingerprint: true } })).map((t) => t.fingerprint));

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeftRight, BarChart3, CreditCard, FileBarChart, Landmark, List, LogOut, Menu, Settings, Upload, X } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, BarChart3, CreditCard, FileBarChart, HandCoins, IndianRupee, Landmark, LineChart, List, LogOut, Menu, Settings, Upload, X } from "lucide-react";
 import { api, auth, fmtDate, UPGRADE_EVENT, type Me } from "../lib/api";
 import { Modal } from "./ui";
 
@@ -14,6 +14,10 @@ const NAV = [
     { to: "/transactions", label: "Transactions", icon: List },
     { to: "/reports", label: "Reports", icon: FileBarChart },
   ] },
+  { section: "Recover", items: [
+    { to: "/recovery", label: "Recovery cases", icon: HandCoins },
+    { to: "/leakage", label: "Leakage report", icon: LineChart },
+  ] },
   { section: "Setup", items: [
     { to: "/accounts", label: "Banks & gateways", icon: Landmark },
     { to: "/billing", label: "Billing & plan", icon: CreditCard },
@@ -24,7 +28,7 @@ const NAV = [
 const daysLeft = (d: string | null) => (d ? Math.max(0, Math.ceil((new Date(d).getTime() - Date.now()) / 86_400_000)) : 0);
 
 export function Logo({ className = "" }: { className?: string }) {
-  return <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-white ${className}`}><ArrowLeftRight size={17} /></div>;
+  return <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-white ${className}`}><IndianRupee size={17} /></div>;
 }
 
 export default function Layout() {
@@ -48,7 +52,7 @@ export default function Layout() {
   return (
     <div className="min-h-screen lg:flex">
       <div className="no-print sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-2.5 lg:hidden">
-        <div className="flex items-center gap-2"><Logo className="h-7 w-7" /><span className="font-semibold text-slate-900">SettleMatch</span></div>
+        <div className="flex items-center gap-2"><Logo className="h-7 w-7" /><span className="font-semibold text-slate-900">SettleSense</span></div>
         <button className="btn-ghost px-2" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={18} /></button>
       </div>
       {menuOpen && <div className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden" onClick={() => setMenuOpen(false)} />}
@@ -57,7 +61,7 @@ export default function Layout() {
         <div className="flex items-center gap-2 px-5 py-4">
           <Logo />
           <div className="min-w-0">
-            <div className="font-semibold leading-tight text-slate-900">SettleMatch</div>
+            <div className="font-semibold leading-tight text-slate-900">SettleSense</div>
             <div className="truncate text-xs text-slate-500">{org?.name ?? "…"}</div>
           </div>
         </div>
@@ -87,7 +91,7 @@ export default function Layout() {
       <main className="min-w-0 flex-1">
         {org?.isDemo && (
           <div className="no-print flex flex-wrap items-center justify-between gap-2 bg-amber-50 px-4 py-2 text-sm text-amber-900 sm:px-6">
-            <span>🎬 <b>Demo workspace</b>: a month of sample HDFC, ICICI, Razorpay, Cashfree and PayU data with planted issues. Removed on {fmtDate(org.demoExpiresAt)}.</span>
+            <span>🎬 <b>Demo workspace</b>: a month of sample HDFC, ICICI, Razorpay, Cashfree and PayU data with planted leakage. Removed on {fmtDate(org.demoExpiresAt)}.</span>
             <Link to="/signup" onClick={() => auth.clear()} className="btn-primary py-1 text-xs">Start your free trial</Link>
           </div>
         )}

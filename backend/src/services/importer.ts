@@ -227,3 +227,13 @@ export function parseStatement(text: string, accountId: string, source: "bank" |
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+const GATEWAY_FORMATS = new Set(["razorpay", "cashfree", "payu", "stripe"]);
+/** A bank statement uploaded to a gateway account (or the reverse) would be misread, so it is refused. */
+export function kindMismatch(format: string, kind: "bank" | "gateway", accountName: string): string | null {
+  if (kind === "gateway" && format === "bank_statement")
+    return `This file looks like a bank statement, but "${accountName}" is a payment gateway. Choose the bank account it belongs to.`;
+  if (kind === "bank" && GATEWAY_FORMATS.has(format))
+    return `This file looks like a gateway report, but "${accountName}" is a bank account. Choose the gateway it belongs to.`;
+  return null;
+}

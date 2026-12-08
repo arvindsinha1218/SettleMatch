@@ -4,7 +4,7 @@ import { prisma } from "../lib/db";
 import { HttpError, orgOf } from "../lib/auth";
 import { assertAccountLimit } from "../lib/plans";
 import { dateRange } from "../lib/util";
-import { FIELDS, parseStatement, type Mapping } from "../services/importer";
+import { FIELDS, kindMismatch, parseStatement, type Mapping } from "../services/importer";
 import { importStatement, runReconciliation } from "../services/reconcile";
 import { generateSamples } from "../services/samples";
 
@@ -17,6 +17,14 @@ const AccountBody = z.object({
   provider: z.string().min(2),
   identifier: z.string().optional().nullable(),
   settlesToId: z.string().optional().nullable(),
+  mdrRate: z.number().min(0).max(10).optional().nullable(),
+  mdrRates: z.record(z.string(), z.number().min(0).max(10)).optional(),
+  gstOnFee: z.number().min(0).max(30).optional(),
+  settlementDays: z.number().int().min(0).max(30).optional().nullable(),
+  supportEmail: z.string().email().optional().nullable().or(z.literal("")),
+});
+const gatewayFields = (b: z.infer<typeof AccountBody> | Partial<z.infer<typeof AccountBody>>) => ({
+  mdrRate: b.mdrRate, mdrRates: b.mdrRates ? JSON.stringify(b.mdrRates) : undefined, gstOnFee: b.gstOnFee, settlementDays: b.settlementDays, supportEmail: b.supportEmail || null,
 });
 
 accounts.get("/", async (req, res) => {
@@ -33,9 +41,11 @@ accounts.get("/", async (req, res) => {
 accounts.post("/", async (req, res) => {
   const orgId = orgOf(req);
   const b = AccountBody.parse(req.body);
-  await assertAccountLimit(orgId);
+  await assertAccountLimit(orgId, b.kind);
   if (b.settlesToId && !(await prisma.account.findFirst({ where: { id: b.settlesToId, orgId, kind: "bank" } }))) throw new HttpError(400, "Settlement account must be one of your bank accounts");
-  res.status(201).json(await prisma.account.create({ data: { ...b, orgId, settlesToId: b.kind === "gateway" ? b.settlesToId || null : null } }));
+  const gw = b.kind === "gateway" ? gatewayFields(b) : {};
+  const account = await prisma.account.create({ data: { orgId, kind: b.kind, name: b.name, provider: b.provider, identifier: b.identifier, settlesToId: b.kind === "gateway" ? b.settlesToId || null : null, ...gw } });
+  res.status(201).json(account);
 });
 
 accounts.put("/:id", async (req, res) => {
@@ -43,7 +53,13 @@ accounts.put("/:id", async (req, res) => {
   const b = AccountBody.partial().parse(req.body);
   const a = await prisma.account.findFirst({ where: { id: String(req.params.id), orgId } });
   if (!a) throw new HttpError(404, "Account not found");
-  res.json(await prisma.account.update({ where: { id: a.id }, data: { name: b.name, provider: b.provider, identifier: b.identifier, settlesToId: a.kind === "gateway" ? b.settlesToId ?? a.settlesToId : null } }));
+  const updated = await prisma.account.update({
+    where: { id: a.id },
+    data: { name: b.name, provider: b.provider, identifier: b.identifier, settlesToId: a.kind === "gateway" ? (b.settlesToId === undefined ? a.settlesToId : b.settlesToId || null) : null, ...(a.kind === "gateway" ? gatewayFields(b) : {}) },
+  });
+  // Contract terms change fee / delay checks.
+  if (a.kind === "gateway") await runReconciliation(orgId);
+  res.json(updated);
 });
 
 accounts.delete("/:id", async (req, res) => {
@@ -58,7 +74,7 @@ accounts.delete("/:id", async (req, res) => {
 // ---------------- Imports ----------------
 export const imports = Router();
 
-const MappingBody = z.record(z.enum(FIELDS), z.string()).optional();
+const MappingBody = z.partialRecord(z.enum(FIELDS), z.string()).optional();
 
 imports.get("/", async (req, res) => {
   res.json(await prisma.import.findMany({ where: { orgId: orgOf(req) }, orderBy: { createdAt: "desc" }, include: { account: { select: { name: true, kind: true, provider: true } } } }));
@@ -72,7 +88,7 @@ imports.post("/preview", async (req, res) => {
   const p = parseStatement(b.text, account.id, account.kind as "bank" | "gateway", b.mapping as Mapping);
   const credits = p.rows.filter((r) => r.direction === "credit");
   res.json({
-    format: p.format, headers: p.headers, mapping: p.mapping, totalRows: p.totalRows, parsedRows: p.rows.length, errors: p.errors.slice(0, 20),
+    format: p.format, mismatch: kindMismatch(p.format, account.kind as "bank" | "gateway", account.name), headers: p.headers, mapping: p.mapping, totalRows: p.totalRows, parsedRows: p.rows.length, errors: p.errors.slice(0, 20),
     sample: p.rows.slice(0, 8).map(({ fingerprint: _f, ...r }) => r),
     summary: { credits: credits.length, creditAmount: credits.reduce((s, r) => s + r.amount, 0), debits: p.rows.length - credits.length, debitAmount: p.rows.filter((r) => r.direction === "debit").reduce((s, r) => s + r.amount, 0), from: p.rows.length ? new Date(Math.min(...p.rows.map((r) => r.date.getTime()))) : null, to: p.rows.length ? new Date(Math.max(...p.rows.map((r) => r.date.getTime()))) : null },
   });

@@ -54,7 +54,7 @@ export default function Reports() {
         <div className="card space-y-8 p-6 print:border-0 print:shadow-none">
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-4">
             <div><h2 className="text-lg font-semibold text-slate-900">{d.org}: payment reconciliation</h2><div className="text-sm text-slate-500">{fmtDate(d.from)} – {fmtDate(d.to)}</div></div>
-            <div className="text-right text-xs text-slate-400">Generated {fmtTime(d.generatedAt)}<br />SettleMatch</div>
+            <div className="text-right text-xs text-slate-400">Generated {fmtTime(d.generatedAt)}<br />SettleSense</div>
           </div>
 
           <section>
